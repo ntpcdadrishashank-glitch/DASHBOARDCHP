@@ -789,6 +789,7 @@ st.markdown('<div class="subsection-title">Siding-wise Rake & Demurrage Summary<
 siding_scope = rake_df.loc[mask_excl_siding]
 if len(siding_scope):
     sgrp = siding_scope.groupby("siding").agg(
+        Colliery=("colliery", lambda x: ", ".join(sorted(x.dropna().unique()))),
         Rakes=("round_no", "count"),
         Wagons=("wagons", "sum"),
         **{"Total Demurrage (HR)": ("demurrage_hr", "sum")},
@@ -797,7 +798,7 @@ if len(siding_scope):
     sgrp["Avg Wagons/Rake"] = (sgrp["Wagons"] / sgrp["Rakes"]).round(2)
     sgrp["Avg Demurrage/Rake (HR)"] = (sgrp["Total Demurrage (HR)"] / sgrp["Rakes"]).round(2)
     sgrp = sgrp.sort_values("Rakes", ascending=False)[
-        ["Siding", "Rakes", "Wagons", "Avg Wagons/Rake", "Total Demurrage (HR)",
+        ["Siding", "Colliery", "Rakes", "Wagons", "Avg Wagons/Rake", "Total Demurrage (HR)",
          "Avg Demurrage/Rake (HR)", "Total Demurrage Amount (Rs)"]
     ]
     st.dataframe(sgrp, width="stretch", hide_index=True)
@@ -852,6 +853,6 @@ with st.expander("📄 Raw data (filtered) & downloads"):
     st.download_button("Download Rake Data CSV", rdf[show_cols].to_csv(index=False).encode(), "rake_data_filtered.csv")
 
 st.divider()
-st.caption("Data sourced from 'CHP Dashboard.xlsx' "
-           "Prepared by:- Shashank Harit ,ssharit@ntpc.co.in, 8455804321   "
-           )
+st.caption("Mirrors the 'Dashboard' sheet of the CHP workbook (Summary + RAKESTATUS sheets). "
+           "Demurrage hours and demurrage amount are read directly from RAKESTATUS columns AP and AQ "
+           "of the workbook; Rake No. is from column T.")
