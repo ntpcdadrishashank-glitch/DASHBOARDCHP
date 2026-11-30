@@ -852,6 +852,6 @@ with st.expander("📄 Raw data (filtered) & downloads"):
     st.download_button("Download Rake Data CSV", rdf[show_cols].to_csv(index=False).encode(), "rake_data_filtered.csv")
 
 st.divider()
-st.caption("Mirrors the 'Dashboard' sheet of the CHP workbook (Summary + RAKESTATUS sheets). "
-           "Demurrage hours and demurrage amount are read directly from RAKESTATUS columns AP and AQ "
-           "of the workbook; Rake No. is from column T.")
+st.caption("Data sourced from 'CHP Dashboard.xlsx' "
+           "Prepared by:- Shashank Harit ,ssharit@ntpc.co.in, 8455804321   "
+           )
