@@ -818,6 +818,7 @@ if total_rakes and rdf["demurrage_hr"].gt(0).any():
         "cycle_hours": "Cycle Time (Hrs)", "unload_hours": "Unloading Time (Hrs)",
         "mgr_remarks": "MGR Remarks", "chp_remarks": "CHP Remarks",
     })
+    top10_show["Date"] = top10_show["Date"].dt.strftime("%Y-%m-%d")   # date only, no 00:00:00
     st.dataframe(
         top10_show, width="stretch", hide_index=True,
         column_config={
@@ -844,7 +845,9 @@ with st.expander("📄 Raw data (filtered) & downloads"):
     show_cols = ["date", "round_no", "rake_type", "colliery", "siding", "wagons", "cycle_hours", "unload_hours",
                  "demurrage_hr", "demurrage_amount", "coal_mines_mt", "mgr_remarks", "chp_remarks"]
     show_cols = [c for c in show_cols if c in rdf.columns]
-    st.dataframe(rdf[show_cols], width="stretch", hide_index=True)
+    rdf_show = rdf[show_cols].copy()
+    rdf_show["date"] = rdf_show["date"].dt.strftime("%Y-%m-%d")        # date only, no 00:00:00
+    st.dataframe(rdf_show, width="stretch", hide_index=True)
     st.download_button("Download Rake Data CSV", rdf[show_cols].to_csv(index=False).encode(), "rake_data_filtered.csv")
 
 st.divider()
