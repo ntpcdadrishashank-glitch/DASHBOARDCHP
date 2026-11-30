@@ -91,6 +91,7 @@ def _light(fig):
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="#FFFFFF",
         font_color="#1F2933",
+        dragmode="pan",   # Pan is pre-selected instead of Zoom
     )
     return fig
 
