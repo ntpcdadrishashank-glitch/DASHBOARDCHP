@@ -19,6 +19,16 @@ Data source
 * The sidebar also has "Fetch latest from link" (manual refresh) and an
   "Upload workbook" option.
 
+Demurrage figures
+-----------------
+Demurrage hours and demurrage amount are NOT calculated here. They are read
+straight from the RAKESTATUS sheet of the workbook:
+    * RAKESTATUS column AP  ("demurrage hour")        -> demurrage_hr
+    * RAKESTATUS column AQ  ("demurrage amount (Rs)") -> demurrage_amount
+    * RAKESTATUS column T   ("rakeroundno")           -> Rake No.
+Blank / text values (e.g. "Outside range") in AP/AQ are treated as 0, the
+same way Excel's SUM ignores them.
+
 Theme: light. (Also put the included .streamlit/config.toml next to app.py so
 Streamlit itself starts in light mode.)
 """
@@ -56,11 +66,6 @@ DEFAULT_FILE_NAMES = [
     "CHP DASHBOARDS.xlsx",
     "CHP_DASHBOARD.xlsx",
 ]
-
-# Demurrage-amount tariff slabs (Rs per wagon per hour) — mirrors RAKESTATUS!AQ
-RATE_SLAB_1 = 150.0
-RATE_SLAB_2 = 165.0
-RATE_SLAB_3 = 150.0 * 1.25
 
 # ---------------------------------------------------------------------------
 # Light theme
@@ -167,18 +172,6 @@ def _hhmm_to_hours(val) -> float:
     return np.nan
 
 
-def _demurrage_amount(hrs: float, wagons: float) -> float:
-    if pd.isna(hrs) or pd.isna(wagons):
-        return np.nan
-    if hrs <= 6:
-        return hrs * RATE_SLAB_1 * wagons
-    if hrs <= 12:
-        return 6 * RATE_SLAB_1 * wagons + (hrs - 6) * RATE_SLAB_2 * wagons
-    if hrs <= 24:
-        return 6 * RATE_SLAB_1 * wagons + 6 * RATE_SLAB_2 * wagons + (hrs - 12) * RATE_SLAB_3 * wagons
-    return np.nan
-
-
 def _fmt_hm(hours: float) -> str:
     if pd.isna(hours):
         return "—"
@@ -214,11 +207,12 @@ def parse_workbook(file_bytes: bytes):
             _col(rake, "rake_cycletime"): "cycle_raw",
             _col(rake, "total_unloadingtime"): "unload_raw",
             _col(rake, "coal_weight_mines"): "coal_mines_mt",
-            _col(rake, "rakeroundno"): "round_no",
-            _col(rake, "debit_hours"): "debit_min",
+            _col(rake, "rakeroundno"): "round_no",          # RAKESTATUS column T  -> Rake No.
             _col(rake, "siding"): "siding",
-            _col(rake, "mgr_remarks"): "mgr_remarks",   # RAKESTATUS column AC
-            _col(rake, "chp_remark"): "chp_remarks",    # RAKESTATUS column AD
+            _col(rake, "demurrage hour"): "demurrage_hr",   # RAKESTATUS column AP
+            _col(rake, "demurrage amount (rs)"): "demurrage_amount",  # RAKESTATUS column AQ
+            _col(rake, "mgr_remarks"): "mgr_remarks",       # RAKESTATUS column AC
+            _col(rake, "chp_remark"): "chp_remarks",        # RAKESTATUS column AD
         }
     )
     for _c in ("mgr_remarks", "chp_remarks"):
@@ -229,16 +223,18 @@ def parse_workbook(file_bytes: bytes):
     rake["colliery"] = np.where(rake["colliery_raw"] == "PBCMP", "NTPC", rake["colliery_raw"])
     rake["siding"] = rake["siding"].astype(str).str.strip()
     rake["wagons"] = pd.to_numeric(rake["wagons"], errors="coerce")
-    rake["debit_min"] = pd.to_numeric(rake["debit_min"], errors="coerce").fillna(0)
-    rake["demurrage_hr"] = np.ceil(rake["debit_min"] / 60.0)
-    rake["demurrage_amount"] = [
-        _demurrage_amount(h, w) for h, w in zip(rake["demurrage_hr"], rake["wagons"])
-    ]
+
+    # Demurrage hours / amount come straight from the workbook (AP / AQ).
+    # Blanks and text such as "Outside range" become 0 (same as Excel SUM).
+    rake["demurrage_hr"] = pd.to_numeric(rake["demurrage_hr"], errors="coerce").fillna(0)
+    rake["demurrage_amount"] = pd.to_numeric(rake["demurrage_amount"], errors="coerce").fillna(0)
+
     rake["cycle_hours"] = rake["cycle_raw"].apply(_hhmm_to_hours)
     rake["unload_hours"] = rake["unload_raw"].apply(_hhmm_to_hours)
     rake["coal_mines_mt"] = pd.to_numeric(rake["coal_mines_mt"], errors="coerce")
     rake["valid"] = rake["round_no"].notna() & rake["date"].notna()
     rake = rake[rake["valid"]].reset_index(drop=True)
+    rake["round_no"] = pd.to_numeric(rake["round_no"], errors="coerce").astype("Int64")
     rake["month"] = rake["date"].dt.to_period("M")
 
     return summary, rake
@@ -418,7 +414,7 @@ rdf = rake_df.loc[mask_full].copy()
 
 with st.sidebar:
     if len(rake_df):
-        completeness = rake_df["debit_min"].notna().mean()
+        completeness = rake_df["demurrage_hr"].notna().mean()
         st.caption(f"Data completeness: {completeness:.0%} of rake rows have a demurrage entry.")
 
 # ---------------------------------------------------------------------------
@@ -705,10 +701,11 @@ def _build_highlights() -> list[str]:
                 f"({by_type.max():.2f} HR) than the other type ({by_type.min():.2f} HR)."
             )
 
-    if total_rakes and rdf["demurrage_amount"].notna().any():
+    if total_rakes and rdf["demurrage_amount"].gt(0).any():
         worst_rake = rdf.loc[rdf["demurrage_amount"].idxmax()]
         bullets.append(
-            f"🔴 The single costliest rake was on **{worst_rake['date']:%d %b}** "
+            f"🔴 The single costliest rake was **Rake No. {worst_rake['round_no']}** on "
+            f"**{worst_rake['date']:%d %b}** "
             f"({worst_rake['rake_type']} from {worst_rake['colliery']}) at "
             f"**₹{worst_rake['demurrage_amount']:,.0f}** ({worst_rake['demurrage_hr']:.0f} HR demurrage)."
         )
@@ -808,17 +805,23 @@ else:
 
 st.markdown('<div class="subsection-title">Top 10 Rakes by Demurrage</div>', unsafe_allow_html=True)
 if total_rakes and rdf["demurrage_hr"].gt(0).any():
-    top10 = rdf[rdf["demurrage_hr"] > 0].sort_values("demurrage_amount", ascending=False).head(10)
-    top10_show = top10[["date", "rake_type", "colliery", "siding", "wagons", "demurrage_hr", "demurrage_amount",
-                        "cycle_hours", "unload_hours", "mgr_remarks", "chp_remarks"]].rename(columns={
-        "date": "Date", "rake_type": "Rake Type", "colliery": "Colliery", "siding": "Siding",
-        "wagons": "Wagons", "demurrage_hr": "Demurrage (HR)", "demurrage_amount": "Demurrage Amount (Rs)",
+    top10 = (
+        rdf[rdf["demurrage_hr"] > 0]
+        .sort_values(["demurrage_amount", "demurrage_hr"], ascending=False)
+        .head(10)
+    )
+    top10_show = top10[["date", "round_no", "rake_type", "colliery", "siding", "wagons", "demurrage_hr",
+                        "demurrage_amount", "cycle_hours", "unload_hours", "mgr_remarks", "chp_remarks"]].rename(columns={
+        "date": "Date", "round_no": "Rake No.", "rake_type": "Rake Type", "colliery": "Colliery",
+        "siding": "Siding", "wagons": "Wagons", "demurrage_hr": "Demurrage (HR)",
+        "demurrage_amount": "Demurrage Amount (Rs)",
         "cycle_hours": "Cycle Time (Hrs)", "unload_hours": "Unloading Time (Hrs)",
         "mgr_remarks": "MGR Remarks", "chp_remarks": "CHP Remarks",
     })
     st.dataframe(
         top10_show, width="stretch", hide_index=True,
         column_config={
+            "Rake No.": st.column_config.NumberColumn("Rake No.", format="%d"),
             "MGR Remarks": st.column_config.TextColumn("MGR Remarks", width="large"),
             "CHP Remarks": st.column_config.TextColumn("CHP Remarks", width="large"),
         },
@@ -838,7 +841,7 @@ with st.expander("📄 Raw data (filtered) & downloads"):
     st.download_button("Download Summary CSV", sdf.to_csv(index=False).encode(), "summary_filtered.csv")
 
     st.markdown('<div class="subsection-title">Rake-level data (filtered)</div>', unsafe_allow_html=True)
-    show_cols = ["date", "rake_type", "colliery", "siding", "wagons", "cycle_hours", "unload_hours",
+    show_cols = ["date", "round_no", "rake_type", "colliery", "siding", "wagons", "cycle_hours", "unload_hours",
                  "demurrage_hr", "demurrage_amount", "coal_mines_mt", "mgr_remarks", "chp_remarks"]
     show_cols = [c for c in show_cols if c in rdf.columns]
     st.dataframe(rdf[show_cols], width="stretch", hide_index=True)
@@ -846,5 +849,5 @@ with st.expander("📄 Raw data (filtered) & downloads"):
 
 st.divider()
 st.caption("Mirrors the 'Dashboard' sheet of the CHP workbook (Summary + RAKESTATUS sheets). "
-           "Demurrage amount uses the same tariff slabs as the workbook: ₹150/hr (0-6h), "
-           "₹165/hr (6-12h), ₹187.5/hr (12-24h), per wagon.")
+           "Demurrage hours and demurrage amount are read directly from RAKESTATUS columns AP and AQ "
+           "of the workbook; Rake No. is from column T.")
