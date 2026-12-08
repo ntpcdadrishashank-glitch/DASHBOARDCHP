@@ -26,8 +26,15 @@ straight from the RAKESTATUS sheet of the workbook:
     * RAKESTATUS column AP  ("demurrage hour")        -> demurrage_hr
     * RAKESTATUS column AQ  ("demurrage amount (Rs)") -> demurrage_amount
     * RAKESTATUS column T   ("rakeroundno")           -> Rake No.
-Blank / text values (e.g. "Outside range") in AP/AQ are treated as 0, the
+    * RAKESTATUS column AM  ("bunching_min")          -> bunching_min  (minutes)
+Blank / text values (e.g. "Outside range") in AP/AQ/AM are treated as 0, the
 same way Excel's SUM ignores them.
+
+Bunching metrics (Colliery-wise table)
+--------------------------------------
+    * Bunching (Min)                      = SUM of column AM for the colliery
+    * Rakes with Demurrage                = count of rakes where column AP > 0
+    * Bunching / Rake with Demurrage (Min)= Bunching (Min) / Rakes with Demurrage
 
 Theme: light. (Also put the included .streamlit/config.toml next to app.py so
 Streamlit itself starts in light mode.)
@@ -210,6 +217,7 @@ def parse_workbook(file_bytes: bytes):
             _col(rake, "coal_weight_mines"): "coal_mines_mt",
             _col(rake, "rakeroundno"): "round_no",          # RAKESTATUS column T  -> Rake No.
             _col(rake, "siding"): "siding",
+            _col(rake, "bunching_min"): "bunching_min",     # RAKESTATUS column AM -> bunching (minutes)
             _col(rake, "demurrage hour"): "demurrage_hr",   # RAKESTATUS column AP
             _col(rake, "demurrage amount (rs)"): "demurrage_amount",  # RAKESTATUS column AQ
             _col(rake, "mgr_remarks"): "mgr_remarks",       # RAKESTATUS column AC
@@ -229,6 +237,9 @@ def parse_workbook(file_bytes: bytes):
     # Blanks and text such as "Outside range" become 0 (same as Excel SUM).
     rake["demurrage_hr"] = pd.to_numeric(rake["demurrage_hr"], errors="coerce").fillna(0)
     rake["demurrage_amount"] = pd.to_numeric(rake["demurrage_amount"], errors="coerce").fillna(0)
+
+    # Bunching minutes come straight from the workbook (AM); blanks/text -> 0.
+    rake["bunching_min"] = pd.to_numeric(rake["bunching_min"], errors="coerce").fillna(0)
 
     rake["cycle_hours"] = rake["cycle_raw"].apply(_hhmm_to_hours)
     rake["unload_hours"] = rake["unload_raw"].apply(_hhmm_to_hours)
@@ -618,20 +629,33 @@ with mo_right:
 # ---------------------------------------------------------------------------
 
 st.markdown('<div class="section-title">Colliery-wise Rake & Demurrage Summary</div>', unsafe_allow_html=True)
-colliery_scope = rake_df.loc[mask_excl_colliery]
+colliery_scope = rake_df.loc[mask_excl_colliery].copy()
 grp = pd.DataFrame()
 if len(colliery_scope):
+    # Flag rakes that incurred demurrage (RAKESTATUS column AP > 0)
+    colliery_scope["_has_demurrage"] = (colliery_scope["demurrage_hr"] > 0).astype(int)
+
     grp = colliery_scope.groupby("colliery").agg(
         Rakes=("round_no", "count"),
         Wagons=("wagons", "sum"),
         **{"Total Demurrage (HR)": ("demurrage_hr", "sum")},
+        **{"Rakes with Demurrage": ("_has_demurrage", "sum")},
+        **{"Bunching (Min)": ("bunching_min", "sum")},   # RAKESTATUS column AM
     ).reset_index().rename(columns={"colliery": "Colliery"})
     grp["Avg Wagons/Rake"] = (grp["Wagons"] / grp["Rakes"]).round(2)
     grp["Avg Demurrage/Rake (HR)"] = (grp["Total Demurrage (HR)"] / grp["Rakes"]).round(2)
     grp["% Share of Rakes"] = (grp["Rakes"] / grp["Rakes"].sum() * 100).round(1)
+    # Bunching / (rake with demurrage) = total bunching minutes / no. of rakes with demurrage
+    grp["Bunching / (Rake with Demurrage) (Min)"] = np.where(
+        grp["Rakes with Demurrage"] > 0,
+        grp["Bunching (Min)"] / grp["Rakes with Demurrage"].replace(0, np.nan),
+        0.0,
+    )
+    grp["Bunching / (Rake with Demurrage) (Min)"] = grp["Bunching / (Rake with Demurrage) (Min)"].round(2)
     grp = grp.sort_values("Rakes", ascending=False)[
         ["Colliery", "Rakes", "Wagons", "Avg Wagons/Rake", "Total Demurrage (HR)",
-         "Avg Demurrage/Rake (HR)", "% Share of Rakes"]
+         "Avg Demurrage/Rake (HR)", "Rakes with Demurrage", "Bunching (Min)",
+         "Bunching / (Rake with Demurrage) (Min)", "% Share of Rakes"]
     ]
     st.dataframe(grp, width="stretch", hide_index=True)
 else:
@@ -845,7 +869,7 @@ with st.expander("📄 Raw data (filtered) & downloads"):
 
     st.markdown('<div class="subsection-title">Rake-level data (filtered)</div>', unsafe_allow_html=True)
     show_cols = ["date", "round_no", "rake_type", "colliery", "siding", "wagons", "cycle_hours", "unload_hours",
-                 "demurrage_hr", "demurrage_amount", "coal_mines_mt", "mgr_remarks", "chp_remarks"]
+                 "bunching_min", "demurrage_hr", "demurrage_amount", "coal_mines_mt", "mgr_remarks", "chp_remarks"]
     show_cols = [c for c in show_cols if c in rdf.columns]
     rdf_show = rdf[show_cols].copy()
     rdf_show["date"] = rdf_show["date"].dt.strftime("%Y-%m-%d")        # date only, no 00:00:00
