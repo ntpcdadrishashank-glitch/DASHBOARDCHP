@@ -943,6 +943,6 @@ with st.expander("📄 Raw data (filtered) & downloads"):
     st.download_button("Download Rake Data CSV", rdf_show.to_csv(index=False).encode(), "rake_data_filtered.csv")
 
 st.divider()
-st.caption(" Data sourced from 'CHP Dashboard.xlsx' workbook. "
-           "Prepared by Shashank Harit ,ssharit@ntpc.co.in, 8455804321 "
+st.caption(" END "
+           "A "
            ".")
