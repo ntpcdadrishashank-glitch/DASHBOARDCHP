@@ -19,6 +19,15 @@ Data source
 * The sidebar also has "Fetch latest from link" (manual refresh) and an
   "Upload workbook" option.
 
+Date under consideration
+------------------------
+Every rake is dated by its RAILWAY RELEASE DATE: RAKESTATUS column K
+("rakerelrly_date"). This drives the date filter, KPIs, monthly charts,
+colliery / siding / rake-type tables, highlights, Top 10 list and downloads.
+Rakes without a readable release date are not counted.
+The "Summary" sheet has one row per operating day, so it is filtered on its
+own "date" column using the same selected date range.
+
 Demurrage figures
 -----------------
 Demurrage hours and demurrage amount are NOT calculated here. They are read
@@ -211,7 +220,7 @@ def parse_workbook(file_bytes: bytes):
             _col(rake, "raketype"): "rake_type",
             _col(rake, "source"): "colliery_raw",
             _col(rake, "noofwagons"): "wagons",
-            _col(rake, "rakeplacerly_date"): "placed_at",
+            _col(rake, "rakerelrly_date"): "released_at",   # RAKESTATUS column K -> date of the rake
             _col(rake, "rake_cycletime"): "cycle_raw",
             _col(rake, "total_unloadingtime"): "unload_raw",
             _col(rake, "coal_weight_mines"): "coal_mines_mt",
@@ -226,7 +235,10 @@ def parse_workbook(file_bytes: bytes):
     )
     for _c in ("mgr_remarks", "chp_remarks"):
         rake[_c] = rake[_c].fillna("").astype(str).str.strip().replace({"nan": "", "None": ""})
-    rake["date"] = pd.to_datetime(rake["placed_at"].astype(str).str.slice(0, 10), errors="coerce")
+    # Release date (column K) holds "YYYY-MM-DD HH:MM:SS" text or real date-time cells.
+    rake["date"] = pd.to_datetime(
+        rake["released_at"].astype(str).str.slice(0, 10), format="%Y-%m-%d", errors="coerce"
+    )
     rake["rake_type"] = rake["rake_type"].astype(str).str.strip()
     rake["colliery_raw"] = rake["colliery_raw"].astype(str).str.strip()
     rake["colliery"] = np.where(rake["colliery_raw"] == "PBCMP", "NTPC", rake["colliery_raw"])
@@ -391,7 +403,8 @@ min_date, max_date = all_dates.min().date(), all_dates.max().date()
 with st.sidebar:
     st.markdown("### Filters")
     date_range = st.date_input(
-        "Date range", value=(min_date, max_date), min_value=min_date, max_value=max_date,
+        "Date range (rake release date)", value=(min_date, max_date),
+        min_value=min_date, max_value=max_date,
     )
     if isinstance(date_range, tuple) and len(date_range) == 2:
         start_date, end_date = date_range
@@ -412,6 +425,7 @@ start_ts, end_ts = pd.Timestamp(start_date), pd.Timestamp(end_date)
 mask_summary = (summary_df["date"] >= start_ts) & (summary_df["date"] <= end_ts)
 sdf = summary_df.loc[mask_summary].copy()
 
+# rake_df["date"] is the release date (column K)
 mask_date = (rake_df["date"] >= start_ts) & (rake_df["date"] <= end_ts)
 mask_type = (sel_rake_type == "All") | (rake_df["rake_type"] == sel_rake_type)
 mask_colliery = (sel_colliery == "All") | (rake_df["colliery"] == sel_colliery)
@@ -435,7 +449,7 @@ with st.sidebar:
 
 st.title("🚂 CHP Coal Feeding & Rake Demurrage Dashboard")
 st.caption(
-    f"NTPC Dadri CHP · {start_date:%d %b %Y} – {end_date:%d %b %Y} · "
+    f"NTPC Dadri CHP · {start_date:%d %b %Y} – {end_date:%d %b %Y} (rake release date) · "
     f"Rake Type: {sel_rake_type} · Colliery: {sel_colliery} · Siding: {sel_siding} · "
     f"{len(sdf)} operating day(s) · {len(rdf)} rake(s) in scope"
 )
@@ -729,7 +743,7 @@ def _build_highlights() -> list[str]:
     if total_rakes and rdf["demurrage_amount"].gt(0).any():
         worst_rake = rdf.loc[rdf["demurrage_amount"].idxmax()]
         bullets.append(
-            f"🔴 The single costliest rake was **Rake No. {worst_rake['round_no']}** on "
+            f"🔴 The single costliest rake was **Rake No. {worst_rake['round_no']}**, released on "
             f"**{worst_rake['date']:%d %b}** "
             f"({worst_rake['rake_type']} from {worst_rake['colliery']}) at "
             f"**₹{worst_rake['demurrage_amount']:,.0f}** ({worst_rake['demurrage_hr']:.0f} HR demurrage)."
@@ -838,13 +852,13 @@ if total_rakes and rdf["demurrage_hr"].gt(0).any():
     )
     top10_show = top10[["date", "round_no", "rake_type", "colliery", "siding", "wagons", "demurrage_hr",
                         "demurrage_amount", "cycle_hours", "unload_hours", "mgr_remarks", "chp_remarks"]].rename(columns={
-        "date": "Date", "round_no": "Rake No.", "rake_type": "Rake Type", "colliery": "Colliery",
+        "date": "Release Date", "round_no": "Rake No.", "rake_type": "Rake Type", "colliery": "Colliery",
         "siding": "Siding", "wagons": "Wagons", "demurrage_hr": "Demurrage (HR)",
         "demurrage_amount": "Demurrage Amount (Rs)",
         "cycle_hours": "Cycle Time (Hrs)", "unload_hours": "Unloading Time (Hrs)",
         "mgr_remarks": "MGR Remarks", "chp_remarks": "CHP Remarks",
     })
-    top10_show["Date"] = top10_show["Date"].dt.strftime("%Y-%m-%d")   # date only, no 00:00:00
+    top10_show["Release Date"] = top10_show["Release Date"].dt.strftime("%Y-%m-%d")   # date only
     st.dataframe(
         top10_show, width="stretch", hide_index=True,
         column_config={
@@ -871,10 +885,10 @@ with st.expander("📄 Raw data (filtered) & downloads"):
     show_cols = ["date", "round_no", "rake_type", "colliery", "siding", "wagons", "cycle_hours", "unload_hours",
                  "bunching_min", "demurrage_hr", "demurrage_amount", "coal_mines_mt", "mgr_remarks", "chp_remarks"]
     show_cols = [c for c in show_cols if c in rdf.columns]
-    rdf_show = rdf[show_cols].copy()
-    rdf_show["date"] = rdf_show["date"].dt.strftime("%Y-%m-%d")        # date only, no 00:00:00
+    rdf_show = rdf[show_cols].rename(columns={"date": "release_date"})
+    rdf_show["release_date"] = rdf_show["release_date"].dt.strftime("%Y-%m-%d")   # date only
     st.dataframe(rdf_show, width="stretch", hide_index=True)
-    st.download_button("Download Rake Data CSV", rdf[show_cols].to_csv(index=False).encode(), "rake_data_filtered.csv")
+    st.download_button("Download Rake Data CSV", rdf_show.to_csv(index=False).encode(), "rake_data_filtered.csv")
 
 st.divider()
 st.caption(" Data sourced from 'CHP Dashboard.xlsx' workbook. "
