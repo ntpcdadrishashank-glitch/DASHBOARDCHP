@@ -602,6 +602,58 @@ st.plotly_chart(_light(fig_buf), width="stretch")
 st.divider()
 
 # ---------------------------------------------------------------------------
+# Month-wise table — FY 2026-27 (April to March), by rake release date
+# Follows Rake Type / Colliery / Siding filters, but NOT the date range.
+# ---------------------------------------------------------------------------
+
+st.markdown('<div class="section-title">Month-wise Rake & Demurrage Summary (FY 2026-27)</div>',
+            unsafe_allow_html=True)
+
+fy_start, fy_end = pd.Timestamp("2026-04-01"), pd.Timestamp("2027-03-31")
+fy_all = rake_df[rake_df["date"].between(fy_start, fy_end)]
+fy_scope = rake_df.loc[
+    rake_df["date"].between(fy_start, fy_end) & mask_type & mask_colliery & mask_siding
+]
+
+if len(fy_all):
+    # April up to the latest month present in the workbook
+    fy_months = pd.period_range(fy_start, fy_all["date"].max(), freq="M")
+    fy_tbl = (
+        fy_scope.assign(under_dem=fy_scope["demurrage_hr"] > 0)
+        .groupby("month")
+        .agg(
+            total=("round_no", "count"),
+            under=("under_dem", "sum"),
+            hours=("demurrage_hr", "sum"),
+            amount=("demurrage_amount", "sum"),
+        )
+        .reindex(fy_months, fill_value=0)
+    )
+    fy_total = fy_tbl.sum()
+    fy_tbl.index = fy_tbl.index.strftime("%b %Y")
+    fy_tbl.loc["Total"] = fy_total
+    fy_tbl = fy_tbl.rename_axis("Month").reset_index().rename(columns={
+        "total": "Total Rakes",
+        "under": "Rakes under Demurrage",
+        "hours": "Demurrage (HR)",
+        "amount": "Demurrage Amount (Rs)",
+    })
+    for c in ["Total Rakes", "Rakes under Demurrage", "Demurrage (HR)", "Demurrage Amount (Rs)"]:
+        fy_tbl[c] = fy_tbl[c].round().astype(int)
+
+    st.dataframe(
+        fy_tbl, width="stretch", hide_index=True,
+        height=38 + 35 * len(fy_tbl),   # show every row without scrolling
+    )
+    st.caption("Full financial year to date; the sidebar date range does not apply to this table.")
+    st.download_button("Download Month-wise CSV", fy_tbl.to_csv(index=False).encode(),
+                       "monthwise_fy2026_27.csv")
+else:
+    st.info("No rake data for FY 2026-27.")
+
+st.divider()
+
+# ---------------------------------------------------------------------------
 # Monthly Rake Count vs Demurrage
 # ---------------------------------------------------------------------------
 
